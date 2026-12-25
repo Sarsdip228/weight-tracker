@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.WeightTracker.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#506796</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.WeightTracker</item>
+    </style>
+
+    <style name="Theme.WeightTracker" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#506796</item>
+        <item name="android:statusBarColor">#506796</item>
+    </style>
+</resources>
