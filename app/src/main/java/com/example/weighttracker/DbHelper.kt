@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Locale
 
 data class WeightRecord(
@@ -37,6 +38,47 @@ class DbHelper(context: Context) :
     fun saveMainGoal(goal: Double?) {
         prefs.edit().apply {
             if (goal == null) remove("main_goal") else putFloat("main_goal", goal.toFloat())
+        }.apply()
+    }
+
+    fun getThemeMode(): String = prefs.getString("theme_mode", "system") ?: "system"
+
+    fun saveThemeMode(mode: String) {
+        prefs.edit().putString("theme_mode", mode).apply()
+    }
+
+    fun isReminderEnabled(): Boolean = prefs.getBoolean("reminder_enabled", false)
+
+    fun setReminderEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("reminder_enabled", enabled).apply()
+    }
+
+    fun getReminderDays(): Set<Int> {
+        val raw = prefs.getString("reminder_days", Calendar.SUNDAY.toString()) ?: Calendar.SUNDAY.toString()
+        return raw.split(",").mapNotNull { it.toIntOrNull() }.toSet()
+    }
+
+    fun setReminderDays(days: Set<Int>) {
+        prefs.edit().putString("reminder_days", days.joinToString(",")).apply()
+    }
+
+    fun getReminderHour(): Int = prefs.getInt("reminder_hour", 10)
+
+    fun setReminderHour(hour: Int) {
+        prefs.edit().putInt("reminder_hour", hour).apply()
+    }
+
+    fun getReminderMinute(): Int = prefs.getInt("reminder_minute", 0)
+
+    fun setReminderMinute(minute: Int) {
+        prefs.edit().putInt("reminder_minute", minute).apply()
+    }
+
+    fun getReminderSound(): String? = prefs.getString("reminder_sound", null)
+
+    fun setReminderSound(uri: String?) {
+        prefs.edit().apply {
+            if (uri == null) remove("reminder_sound") else putString("reminder_sound", uri)
         }.apply()
     }
 

@@ -3,7 +3,9 @@ package com.example.weighttracker
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -13,6 +15,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -27,7 +32,7 @@ import java.util.Locale
 @Composable
 fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
     val context = LocalContext.current
-    var tab by remember { mutableStateOf(0) }
+    var tab by remember { mutableStateOf(0) } // 0 = Календарь, 1 = График
 
     val cal = remember { Calendar.getInstance() }
     var year by remember { mutableIntStateOf(cal.get(Calendar.YEAR)) }
@@ -129,13 +134,18 @@ fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     cells.chunked(7).forEach { week ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceAround
+                        ) {
                             week.forEach { day ->
                                 Box(
                                     Modifier
                                         .size(42.dp)
                                         .clickable(enabled = day != null) {
-                                            if (day != null) selectedDate = dateKey(year, month, day)
+                                            if (day != null) {
+                                                selectedDate = dateKey(year, month, day)
+                                            }
                                         },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -320,75 +330,89 @@ fun WeightChart(records: List<WeightRecord>) {
             fontSize = 13.sp,
             color = labelColor
         )
+        Spacer(Modifier.height(8.dp))
 
-        Canvas(
-            modifier = Modifier
+        val stepWidth = 64.dp
+        val chartHeight = 280.dp
+        val padLeft = 48.dp
+        val padBottom = 32.dp
+        val padTop = 16.dp
+        val padRight = 16.dp
+
+        val totalWidth = padLeft + padRight + stepWidth * filtered.size
+        val scrollState = rememberScrollState()
+
+        Row(
+            Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(8.dp)
+                .horizontalScroll(scrollState)
         ) {
-            val padLeft = 48.dp.toPx()
-            val padBottom = 32.dp.toPx()
-            val padTop = 16.dp.toPx()
-            val padRight = 16.dp.toPx()
+            Canvas(
+                modifier = Modifier
+                    .width(totalWidth)
+                    .height(chartHeight)
+            ) {
+                val chartW = stepWidth.toPx() * (filtered.size - 1)
+                val chartH = size.height - padTop.toPx() - padBottom.toPx()
 
-            val chartW = size.width - padLeft - padRight
-            val chartH = size.height - padTop - padBottom
+                for (i in 0..4) {
+                    val y = padTop.toPx() + chartH * i / 4f
+                    drawLine(
+                        color = gridColor,
+                        start = Offset(padLeft.toPx(), y),
+                        end = Offset(padLeft.toPx() + chartW, y),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    val value = maxW - range * i / 4.0
+                    drawContext.canvas.nativeCanvas.drawText(
+                        String.format(Locale.US, "%.1f", value),
+                        padLeft.toPx() - 8.dp.toPx(),
+                        y + 4.dp.toPx(),
+                        android.graphics.Paint().apply {
+                            color = labelColor.toArgb()
+                            textSize = 11.sp.toPx()
+                            textAlign = android.graphics.Paint.Align.RIGHT
+                        }
+                    )
+                }
 
-            for (i in 0..4) {
-                val y = padTop + chartH * i / 4f
-                drawLine(
-                    color = gridColor,
-                    start = Offset(padLeft, y),
-                    end = Offset(padLeft + chartW, y),
-                    strokeWidth = 1.dp.toPx()
-                )
-                val value = maxW - range * i / 4.0
-                drawContext.canvas.nativeCanvas.drawText(
-                    String.format(Locale.US, "%.1f", value),
-                    padLeft - 8.dp.toPx(),
-                    y + 4.dp.toPx(),
-                    android.graphics.Paint().apply {
-                        color = labelColor.toArgb()
-                        textSize = 11.sp.toPx()
-                        textAlign = android.graphics.Paint.Align.RIGHT
-                    }
-                )
-            }
+                val points = filtered.mapIndexed { index, rec ->
+                    val x = padLeft.toPx() + stepWidth.toPx() * index
+                    val normY = (rec.actualKg - minW) / range
+                    val y = padTop.toPx() + chartH * (1 - normY).toFloat()
+                    Offset(x, y)
+                }
 
-            val points = filtered.mapIndexed { index, rec ->
-                val x = padLeft + chartW * index / (filtered.size - 1).coerceAtLeast(1)
-                val normY = (rec.actualKg - minW) / range
-                val y = padTop + chartH * (1 - normY).toFloat()
-                Offset(x, y)
-            }
+                // Ломаная линия строго по точкам
+                for (i in 0 until points.size - 1) {
+                    drawLine(
+                        color = lineColor,
+                        start = points[i],
+                        end = points[i + 1],
+                        strokeWidth = 3.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
 
-            for (i in 0 until points.size - 1) {
-                drawLine(
-                    color = lineColor,
-                    start = points[i],
-                    end = points[i + 1],
-                    strokeWidth = 3.dp.toPx()
-                )
-            }
-            points.forEach { p ->
-                drawCircle(color = lineColor, radius = 5.dp.toPx(), center = p)
-            }
+                points.forEach { p ->
+                    drawCircle(color = lineColor, radius = 5.dp.toPx(), center = p)
+                }
 
-            val paint = android.graphics.Paint().apply {
-                color = labelColor.toArgb()
-                textSize = 10.sp.toPx()
-                textAlign = android.graphics.Paint.Align.CENTER
-            }
-            val indices = listOf(0, filtered.size / 2, filtered.size - 1).distinct()
-            indices.forEach { idx ->
-                val label = filtered[idx].dateKey.substring(5)
-                drawContext.canvas.nativeCanvas.drawText(
-                    label,
-                    points[idx].x,
-                    size.height - 6.dp.toPx(),
-                    paint
-                )
+                val paint = android.graphics.Paint().apply {
+                    color = labelColor.toArgb()
+                    textSize = 10.sp.toPx()
+                    textAlign = android.graphics.Paint.Align.CENTER
+                }
+                points.forEachIndexed { idx, p ->
+                    val label = filtered[idx].dateKey.substring(5)
+                    drawContext.canvas.nativeCanvas.drawText(
+                        label,
+                        p.x,
+                        size.height - 6.dp.toPx(),
+                        paint
+                    )
+                }
             }
         }
     }

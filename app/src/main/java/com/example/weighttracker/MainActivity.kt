@@ -1,5 +1,10 @@
 package com.example.weighttracker
 
+import android.app.Activity
+import android.content.Intent
+import android.media.RingtoneManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -11,7 +16,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -32,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.example.weighttracker.ui.theme.WeightTrackerTheme
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -42,11 +51,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            WeightTrackerTheme {
-                val db = remember { DbHelper(applicationContext) }
-                var screen by remember { mutableStateOf("home") }
-                var refresh by remember { mutableIntStateOf(0) }
+            val db = remember { DbHelper(applicationContext) }
+            var screen by remember { mutableStateOf("home") }
+            var refresh by remember { mutableIntStateOf(0) }
+            var themeVersion by remember { mutableIntStateOf(0) }
 
+            val themeMode = remember(themeVersion) { db.getThemeMode() }
+            val systemDark = isSystemInDarkTheme()
+            val darkTheme = when (themeMode) {
+                "dark" -> true
+                "light" -> false
+                else -> systemDark
+            }
+
+            WeightTrackerTheme(darkTheme = darkTheme) {
                 BackHandler(enabled = screen != "home") {
                     refresh++
                     screen = "home"
@@ -58,6 +76,7 @@ class MainActivity : ComponentActivity() {
                             "home" -> HomeScreen(
                                 db = db,
                                 refresh = refresh,
+                                onThemeChanged = { themeVersion++ },
                                 onOpenWeight = { screen = "weight" },
                                 onOpenWorkouts = { screen = "workouts" }
                             )
@@ -145,6 +164,7 @@ fun MoodFace(
 fun HomeScreen(
     db: DbHelper,
     refresh: Int,
+    onThemeChanged: () -> Unit,
     onOpenWeight: () -> Unit,
     onOpenWorkouts: () -> Unit
 ) {
@@ -168,6 +188,16 @@ fun HomeScreen(
     var goalVersion by remember { mutableIntStateOf(0) }
     var settingsDialog by remember { mutableStateOf(false) }
     val mainGoal = remember(refresh, goalVersion, localRefresh) { db.getMainGoal() }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -202,6 +232,20 @@ fun HomeScreen(
                 }
             } catch (e: Exception) {
                 Toast.makeText(context, "Ошибка чтения: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val ringtoneLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val uri = result.data?.getParcelableExtra<Uri>(RingtoneManager.EXTRA_RINGTONE_PICKED_URI)
+            if (uri != null) {
+                db.setReminderSound(uri.toString())
+                if (db.isReminderEnabled()) {
+                    ReminderScheduler.enable(context)
+                }
             }
         }
     }
@@ -375,22 +419,184 @@ fun HomeScreen(
     if (settingsDialog) {
         AlertDialog(
             onDismissRequest = { settingsDialog = false },
-            title = { Text("Бэкап данных") },
-            text = { Text("Сохраните копию всех записей в файл или восстановите данные из ранее сохранённого файла.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    settingsDialog = false
-                    exportLauncher.launch("weight_backup.json")
-                }) { Text("Экспорт") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        settingsDialog = false
-                        importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                    }) { Text("Импорт") }
-                    TextButton(onClick = { settingsDialog = false }) { Text("Закрыть") }
+            title = { Text("Настройки") },
+            text = {
+                Column {
+                    Text("Тема", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+
+                    val modes = listOf(
+                        "system" to "Как в системе",
+                        "light" to "Светлая",
+                        "dark" to "Тёмная"
+                    )
+                    val currentMode = db.getThemeMode()
+                    modes.forEach { (mode, label) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    db.saveThemeMode(mode)
+                                    onThemeChanged()
+                                    settingsDialog = false
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = currentMode == mode,
+                                onClick = {
+                                    db.saveThemeMode(mode)
+                                    onThemeChanged()
+                                    settingsDialog = false
+                                }
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(label)
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Text("Бэкап", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+                    Row {
+                        TextButton(onClick = {
+                            settingsDialog = false
+                            exportLauncher.launch("weight_backup.json")
+                        }) { Text("Экспорт") }
+                        TextButton(onClick = {
+                            settingsDialog = false
+                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        }) { Text("Импорт") }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Text("Напоминания", fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.height(8.dp))
+
+                    var reminderEnabled by remember { mutableStateOf(db.isReminderEnabled()) }
+                    var selectedDays by remember { mutableStateOf(db.getReminderDays()) }
+                    var hourInput by remember { mutableStateOf(db.getReminderHour().toString().padStart(2, '0')) }
+                    var minuteInput by remember { mutableStateOf(db.getReminderMinute().toString().padStart(2, '0')) }
+
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val next = !reminderEnabled
+                                reminderEnabled = next
+                                db.setReminderEnabled(next)
+                                if (next) ReminderScheduler.enable(context) else ReminderScheduler.disable(context)
+                            }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = reminderEnabled,
+                            onCheckedChange = { checked ->
+                                reminderEnabled = checked
+                                db.setReminderEnabled(checked)
+                                if (checked) ReminderScheduler.enable(context) else ReminderScheduler.disable(context)
+                            }
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Включить напоминание")
+                    }
+
+                    if (reminderEnabled) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Дни недели:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val days = listOf(
+                                Calendar.MONDAY to "Пн",
+                                Calendar.TUESDAY to "Вт",
+                                Calendar.WEDNESDAY to "Ср",
+                                Calendar.THURSDAY to "Чт",
+                                Calendar.FRIDAY to "Пт",
+                                Calendar.SATURDAY to "Сб",
+                                Calendar.SUNDAY to "Вс"
+                            )
+                            days.forEach { (day, label) ->
+                                FilterChip(
+                                    selected = day in selectedDays,
+                                    onClick = {
+                                        val newSet = if (day in selectedDays) selectedDays - day else selectedDays + day
+                                        if (newSet.isNotEmpty()) {
+                                            selectedDays = newSet
+                                            db.setReminderDays(newSet)
+                                            ReminderScheduler.enable(context)
+                                        }
+                                    },
+                                    label = { Text(label, fontSize = 12.sp) }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        Text("Время:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedTextField(
+                                value = hourInput,
+                                onValueChange = { v ->
+                                    val digits = v.filter { it.isDigit() }.take(2)
+                                    hourInput = digits
+                                    val h = digits.toIntOrNull()
+                                    if (h != null && h in 0..23) {
+                                        db.setReminderHour(h)
+                                        ReminderScheduler.enable(context)
+                                    }
+                                },
+                                label = { Text("Час") },
+                                modifier = Modifier.width(80.dp)
+                            )
+                            OutlinedTextField(
+                                value = minuteInput,
+                                onValueChange = { v ->
+                                    val digits = v.filter { it.isDigit() }.take(2)
+                                    minuteInput = digits
+                                    val m = digits.toIntOrNull()
+                                    if (m != null && m in 0..59) {
+                                        db.setReminderMinute(m)
+                                        ReminderScheduler.enable(context)
+                                    }
+                                },
+                                label = { Text("Мин") },
+                                modifier = Modifier.width(80.dp)
+                            )
+                        }
+
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(RingtoneManager.ACTION_RINGTONE_PICKER).apply {
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, true)
+                                    putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Выберите звук")
+                                    db.getReminderSound()?.let {
+                                        putExtra(RingtoneManager.EXTRA_RINGTONE_EXISTING_URI, Uri.parse(it))
+                                    }
+                                }
+                                ringtoneLauncher.launch(intent)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Выбрать звук из телефона")
+                        }
+                    }
                 }
+            },
+            confirmButton = {
+                TextButton(onClick = { settingsDialog = false }) { Text("Закрыть") }
             }
         )
     }
