@@ -16,8 +16,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -25,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
 
@@ -32,6 +31,9 @@ import java.util.Locale
 @Composable
 fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
     var tab by remember { mutableStateOf(0) } // 0 = Календарь, 1 = График
 
     val cal = remember { Calendar.getInstance() }
@@ -63,7 +65,8 @@ fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
                     TextButton(onClick = onBack) { Text("← Назад") }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { padding ->
         Column(
             Modifier.padding(padding).padding(16.dp).fillMaxSize()
@@ -223,10 +226,26 @@ fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
 
                     OutlinedButton(
                         onClick = {
-                            db.deleteWeight(selectedDate)
-                            weightInput = ""
-                            refreshTrigger++
-                            WeightWidgetProvider.updateAllWidgets(context)
+                            val rec = db.getWeight(selectedDate)
+                            if (rec != null) {
+                                db.deleteWeight(selectedDate)
+                                weightInput = ""
+                                refreshTrigger++
+                                WeightWidgetProvider.updateAllWidgets(context)
+
+                                scope.launch {
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "Запись за $selectedDate удалена",
+                                        actionLabel = "Отменить",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        db.saveWeight(selectedDate, rec.goalKg, rec.actualKg)
+                                        refreshTrigger++
+                                        WeightWidgetProvider.updateAllWidgets(context)
+                                    }
+                                }
+                            }
                         },
                         enabled = recordsByDate.containsKey(selectedDate),
                         modifier = Modifier.weight(1f)
@@ -255,6 +274,7 @@ fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
             text = { Text("Будут удалены все записи веса, тренировок и главная цель. Это действие нельзя отменить.") },
             confirmButton = {
                 TextButton(onClick = {
+                    val backup = db.exportToJson()
                     db.clearAllWeights()
                     db.clearAllWorkouts()
                     db.saveMainGoal(null)
@@ -262,6 +282,19 @@ fun WeightScreen(db: DbHelper, onBack: () -> Unit) {
                     refreshTrigger++
                     WeightWidgetProvider.updateAllWidgets(context)
                     showClearAllDialog = false
+
+                    scope.launch {
+                        val result = snackbarHostState.showSnackbar(
+                            message = "Все данные стёрты",
+                            actionLabel = "Отменить",
+                            duration = SnackbarDuration.Short
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            db.importFromJson(backup)
+                            refreshTrigger++
+                            WeightWidgetProvider.updateAllWidgets(context)
+                        }
+                    }
                 }) {
                     Text("Стереть", color = MaterialTheme.colorScheme.error)
                 }
@@ -330,6 +363,12 @@ fun WeightChart(records: List<WeightRecord>) {
             fontSize = 13.sp,
             color = labelColor
         )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Средний вес: %.1f кг".format(filtered.map { it.actualKg }.average()),
+            fontSize = 13.sp,
+            color = labelColor
+        )
         Spacer(Modifier.height(8.dp))
 
         val stepWidth = 64.dp
@@ -384,7 +423,6 @@ fun WeightChart(records: List<WeightRecord>) {
                     Offset(x, y)
                 }
 
-                // Ломаная линия строго по точкам
                 for (i in 0 until points.size - 1) {
                     drawLine(
                         color = lineColor,
