@@ -1,9 +1,12 @@
 package com.example.weighttracker
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -11,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Calendar
@@ -37,12 +41,15 @@ fun WorkoutsScreen(db: DbHelper, onBack: () -> Unit) {
     var refreshTrigger by remember { mutableIntStateOf(0) }
     val allWorkouts = remember(refreshTrigger) { db.getAllWorkouts() }
     val workoutsByDate = remember(allWorkouts) { allWorkouts.associateBy { it.dateKey } }
+    val exercisesForDay = remember(selectedDate, refreshTrigger) { db.getExercises(selectedDate) }
 
-    LaunchedEffect(selectedDate) {
+    LaunchedEffect(selectedDate, refreshTrigger) {
         workoutDone = db.getWorkout(selectedDate) != null
     }
 
-    // Группировка тренировок по месяцам: "yyyy-MM" -> количество
+    var showAddDialog by remember { mutableStateOf(false) }
+    var editingExercise by remember { mutableStateOf<ExerciseRecord?>(null) }
+
     val workoutsByMonth = remember(allWorkouts) {
         allWorkouts
             .groupBy { it.dateKey.substring(0, 7) }
@@ -197,77 +204,203 @@ fun WorkoutsScreen(db: DbHelper, onBack: () -> Unit) {
                 }
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
 
-            // Список месяцев с количеством тренировок
-            Text(
-                "Тренировок по месяцам:",
-                fontWeight = FontWeight.Medium,
-                fontSize = 15.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(8.dp))
-
-            if (workoutsByMonth.isEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
+            // Таблица упражнений
+            if (exercisesForDay.isNotEmpty()) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Пока нет отметок",
-                        modifier = Modifier.padding(16.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Text("Упражнение", Modifier.weight(2f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("Подходы", Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("Кол-во", Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("Вес", Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("✓", Modifier.width(40.dp), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.width(32.dp))
+                }
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider()
+                exercisesForDay.forEach { ex ->
+                    ExerciseRow(
+                        exercise = ex,
+                        onDoneChange = { checked ->
+                            db.saveExercise(ex.copy(done = checked))
+                            refreshTrigger++
+                        },
+                        onDelete = {
+                            db.deleteExercise(ex.id)
+                            refreshTrigger++
+                        }
                     )
+                    HorizontalDivider()
                 }
             } else {
-                workoutsByMonth.forEach { (ym, count) ->
-                    val y = ym.substring(0, 4).toInt()
-                    val m = ym.substring(5, 7).toInt() - 1
-                    val label = "${monthNames[m]} $y"
-                    val isCurrent = (y == year && m == month)
+                Text(
+                    "Упражнений пока нет",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp
+                )
+            }
 
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clickable {
-                                year = y
-                                month = m
-                            },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = if (isCurrent)
-                                MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceVariant
-                        )
-                    ) {
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = label,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 15.sp
-                            )
-                            Text(
-                                text = "$count",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 16.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                }
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedButton(
+                onClick = {
+                    editingExercise = null
+                    showAddDialog = true
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("+ Добавить упражнение")
             }
 
             Spacer(Modifier.height(16.dp))
         }
     }
+
+    if (showAddDialog) {
+        ExerciseDialog(
+            exercise = editingExercise,
+            onDismiss = { showAddDialog = false },
+            onSave = { name, sets, reps, weight, done ->
+                db.saveExercise(
+                    ExerciseRecord(
+                        id = editingExercise?.id ?: 0,
+                        dateKey = selectedDate,
+                        name = name,
+                        sets = sets,
+                        reps = reps,
+                        weight = weight,
+                        done = done
+                    )
+                )
+                showAddDialog = false
+                refreshTrigger++
+            }
+        )
+    }
+}
+
+@Composable
+private fun ExerciseRow(
+    exercise: ExerciseRecord,
+    onDoneChange: (Boolean) -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            exercise.name,
+            Modifier.weight(2f),
+            fontSize = 14.sp
+        )
+        Text(
+            exercise.sets.toString(),
+            Modifier.weight(1f),
+            fontSize = 14.sp
+        )
+        Text(
+            exercise.reps.toString(),
+            Modifier.weight(1f),
+            fontSize = 14.sp
+        )
+        Text(
+            exercise.weight?.let { "%.0f кг".format(it) } ?: "—",
+            Modifier.weight(1f),
+            fontSize = 14.sp
+        )
+        Checkbox(
+            checked = exercise.done,
+            onCheckedChange = onDoneChange,
+            modifier = Modifier.width(40.dp)
+        )
+        TextButton(
+            onClick = onDelete,
+            contentPadding = PaddingValues(0.dp),
+            modifier = Modifier.width(32.dp)
+        ) {
+            Text("×", fontSize = 18.sp, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun ExerciseDialog(
+    exercise: ExerciseRecord?,
+    onDismiss: () -> Unit,
+    onSave: (String, Int, Int, Double?, Boolean) -> Unit
+) {
+    var name by remember { mutableStateOf(exercise?.name ?: "") }
+    var sets by remember { mutableStateOf((exercise?.sets ?: 3).toString()) }
+    var reps by remember { mutableStateOf((exercise?.reps ?: 8).toString()) }
+    var weight by remember { mutableStateOf(exercise?.weight?.let { "%.0f".format(it) } ?: "") }
+    var done by remember { mutableStateOf(exercise?.done ?: true) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (exercise == null) "Новое упражнение" else "Редактировать упражнение") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Упражнение") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = sets,
+                        onValueChange = { sets = it.filter { c -> c.isDigit() } },
+                        label = { Text("Подходы") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = reps,
+                        onValueChange = { reps = it.filter { c -> c.isDigit() } },
+                        label = { Text("Кол-во") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = weight,
+                    onValueChange = { weight = it.filter { c -> c.isDigit() || c == '.' || c == ',' } },
+                    label = { Text("Вес, кг (необязательно)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = done, onCheckedChange = { done = it })
+                    Spacer(Modifier.width(8.dp))
+                    Text("Выполнено")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val s = sets.toIntOrNull() ?: 1
+                    val r = reps.toIntOrNull() ?: 1
+                    val w = weight.replace(',', '.').toDoubleOrNull()
+                    if (name.isNotBlank()) {
+                        onSave(name.trim(), s, r, w, done)
+                    }
+                }
+            ) { Text("Сохранить") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
 }

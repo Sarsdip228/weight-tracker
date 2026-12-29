@@ -22,11 +22,21 @@ data class WorkoutRecord(
     val note: String
 )
 
+data class ExerciseRecord(
+    val id: Long = 0,
+    val dateKey: String,
+    val name: String,
+    val sets: Int,
+    val reps: Int,
+    val weight: Double?,
+    val done: Boolean
+)
+
 fun dateKey(year: Int, month: Int, day: Int): String =
     String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day)
 
 class DbHelper(context: Context) :
-    SQLiteOpenHelper(context, "tracker.db", null, 1) {
+    SQLiteOpenHelper(context, "tracker.db", null, 2) {
 
     private val prefs = context.getSharedPreferences("tracker_prefs", Context.MODE_PRIVATE)
 
@@ -102,9 +112,38 @@ class DbHelper(context: Context) :
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE exercise_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date_key TEXT NOT NULL,
+                name TEXT NOT NULL,
+                sets INTEGER NOT NULL,
+                reps INTEGER NOT NULL,
+                weight REAL,
+                done INTEGER NOT NULL DEFAULT 1
+            )
+            """.trimIndent()
+        )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS exercise_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date_key TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    sets INTEGER NOT NULL,
+                    reps INTEGER NOT NULL,
+                    weight REAL,
+                    done INTEGER NOT NULL DEFAULT 1
+                )
+                """.trimIndent()
+            )
+        }
+    }
 
     fun saveWeight(dateKey: String, goalKg: Double?, actualKg: Double) {
         val values = ContentValues().apply {
@@ -177,10 +216,12 @@ class DbHelper(context: Context) :
 
     fun deleteWorkout(dateKey: String) {
         writableDatabase.delete("workout_records", "date_key = ?", arrayOf(dateKey))
+        writableDatabase.delete("exercise_records", "date_key = ?", arrayOf(dateKey))
     }
 
     fun clearAllWorkouts() {
         writableDatabase.delete("workout_records", null, null)
+        writableDatabase.delete("exercise_records", null, null)
     }
 
     fun getWorkout(dateKey: String): WorkoutRecord? {
@@ -219,6 +260,81 @@ class DbHelper(context: Context) :
         return list
     }
 
+    fun saveExercise(record: ExerciseRecord): Long {
+        val values = ContentValues().apply {
+            put("date_key", record.dateKey)
+            put("name", record.name)
+            put("sets", record.sets)
+            put("reps", record.reps)
+            if (record.weight != null) put("weight", record.weight) else putNull("weight")
+            put("done", if (record.done) 1 else 0)
+        }
+        return if (record.id == 0L) {
+            writableDatabase.insert("exercise_records", null, values)
+        } else {
+            writableDatabase.update("exercise_records", values, "id = ?", arrayOf(record.id.toString()))
+            record.id
+        }
+    }
+
+    fun deleteExercise(id: Long) {
+        writableDatabase.delete("exercise_records", "id = ?", arrayOf(id.toString()))
+    }
+
+    fun clearAllExercises() {
+        writableDatabase.delete("exercise_records", null, null)
+    }
+
+    fun getExercises(dateKey: String): List<ExerciseRecord> {
+        val list = mutableListOf<ExerciseRecord>()
+        readableDatabase.query(
+            "exercise_records", null, "date_key = ?", arrayOf(dateKey),
+            null, null, "id ASC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                val weight = if (c.isNull(c.getColumnIndexOrThrow("weight"))) null
+                else c.getDouble(c.getColumnIndexOrThrow("weight"))
+                list.add(
+                    ExerciseRecord(
+                        id = c.getLong(c.getColumnIndexOrThrow("id")),
+                        dateKey = c.getString(c.getColumnIndexOrThrow("date_key")),
+                        name = c.getString(c.getColumnIndexOrThrow("name")),
+                        sets = c.getInt(c.getColumnIndexOrThrow("sets")),
+                        reps = c.getInt(c.getColumnIndexOrThrow("reps")),
+                        weight = weight,
+                        done = c.getInt(c.getColumnIndexOrThrow("done")) == 1
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getAllExercises(): List<ExerciseRecord> {
+        val list = mutableListOf<ExerciseRecord>()
+        readableDatabase.query(
+            "exercise_records", null, null, null,
+            null, null, "date_key ASC, id ASC"
+        ).use { c ->
+            while (c.moveToNext()) {
+                val weight = if (c.isNull(c.getColumnIndexOrThrow("weight"))) null
+                else c.getDouble(c.getColumnIndexOrThrow("weight"))
+                list.add(
+                    ExerciseRecord(
+                        id = c.getLong(c.getColumnIndexOrThrow("id")),
+                        dateKey = c.getString(c.getColumnIndexOrThrow("date_key")),
+                        name = c.getString(c.getColumnIndexOrThrow("name")),
+                        sets = c.getInt(c.getColumnIndexOrThrow("sets")),
+                        reps = c.getInt(c.getColumnIndexOrThrow("reps")),
+                        weight = weight,
+                        done = c.getInt(c.getColumnIndexOrThrow("done")) == 1
+                    )
+                )
+            }
+        }
+        return list
+    }
+
     fun exportToJson(): String {
         val root = JSONObject()
         getMainGoal()?.let { root.put("mainGoal", it) }
@@ -244,6 +360,19 @@ class DbHelper(context: Context) :
         }
         root.put("workouts", woArr)
 
+        val exArr = JSONArray()
+        getAllExercises().forEach { ex ->
+            val o = JSONObject()
+            o.put("date", ex.dateKey)
+            o.put("name", ex.name)
+            o.put("sets", ex.sets)
+            o.put("reps", ex.reps)
+            if (ex.weight != null) o.put("weight", ex.weight)
+            o.put("done", ex.done)
+            exArr.put(o)
+        }
+        root.put("exercises", exArr)
+
         return root.toString(2)
     }
 
@@ -252,6 +381,7 @@ class DbHelper(context: Context) :
             val root = JSONObject(json)
             clearAllWeights()
             clearAllWorkouts()
+            clearAllExercises()
             saveMainGoal(null)
 
             if (root.has("mainGoal")) {
@@ -276,6 +406,21 @@ class DbHelper(context: Context) :
                         type = o.optString("type", "Тренировка"),
                         durationMin = o.optInt("duration", 0),
                         note = o.optString("note", "")
+                    )
+                )
+            }
+
+            val exArr = root.optJSONArray("exercises") ?: JSONArray()
+            for (i in 0 until exArr.length()) {
+                val o = exArr.getJSONObject(i)
+                saveExercise(
+                    ExerciseRecord(
+                        dateKey = o.getString("date"),
+                        name = o.optString("name", ""),
+                        sets = o.optInt("sets", 1),
+                        reps = o.optInt("reps", 1),
+                        weight = if (o.has("weight")) o.getDouble("weight") else null,
+                        done = o.optBoolean("done", true)
                     )
                 )
             }
