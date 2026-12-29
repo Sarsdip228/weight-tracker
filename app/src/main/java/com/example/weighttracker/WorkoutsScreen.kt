@@ -75,14 +75,6 @@ fun WorkoutsScreen(db: DbHelper, onBack: () -> Unit) {
     var editingExercise by remember { mutableStateOf<ExerciseRecord?>(null) }
     var showCopyDialog by remember { mutableStateOf(false) }
 
-    val workoutsByMonth = remember(allWorkouts) {
-        allWorkouts
-            .groupBy { it.dateKey.substring(0, 7) }
-            .mapValues { it.value.size }
-            .toList()
-            .sortedByDescending { it.first }
-    }
-
     val totalExercises = exercisesForDay.size
     val doneExercises = exercisesForDay.count { it.done }
     val totalTonnage = exercisesForDay
