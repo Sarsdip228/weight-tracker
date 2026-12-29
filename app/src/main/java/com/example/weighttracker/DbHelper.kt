@@ -335,6 +335,30 @@ class DbHelper(context: Context) :
         return list
     }
 
+    fun getLastExercisesBefore(dateKey: String): List<ExerciseRecord> {
+        val lastDate = readableDatabase.rawQuery(
+            "SELECT date_key FROM exercise_records WHERE date_key < ? ORDER BY date_key DESC LIMIT 1",
+            arrayOf(dateKey)
+        ).use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: return emptyList()
+
+        return getExercises(lastDate)
+    }
+
+    fun getDatesWithExercises(): List<Pair<String, Int>> {
+        val list = mutableListOf<Pair<String, Int>>()
+        readableDatabase.rawQuery(
+            "SELECT date_key, COUNT(*) FROM exercise_records GROUP BY date_key ORDER BY date_key DESC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                list.add(c.getString(0) to c.getInt(1))
+            }
+        }
+        return list
+    }
+
     fun exportToJson(): String {
         val root = JSONObject()
         getMainGoal()?.let { root.put("mainGoal", it) }
